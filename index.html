@@ -256,6 +256,11 @@
       document.getElementById("status").textContent = "Code verified. Decoding... 🔊";
       playMML(code);
     });
+    const params = new URLSearchParams(window.location.search);
+const prefilledCode = params.get("code");
+if (prefilledCode) {
+  document.getElementById("codeInput").value = prefilledCode;
+}
   </script>
 </body>
 </html>
