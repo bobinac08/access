@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Access Portal</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f4f5f7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 1rem;
+      box-sizing: border-box;
+    }
+    .card {
+      background: #ffffff;
+      padding: 2rem;
+      border-radius: 10px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+      width: 100%;
+      max-width: 440px;
+      box-sizing: border-box;
+    }
+    h1 {
+      margin: 0 0 0.5rem;
+      font-size: 1.25rem;
+      color: #111827;
+    }
+    p {
+      margin: 0 0 1.25rem;
+      font-size: 0.9rem;
+      color: #6b7280;
+    }
+    input {
+      width: 100%;
+      padding: 0.7rem 0.85rem;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: 0.95rem;
+      box-sizing: border-box;
+      margin-bottom: 1rem;
+    }
+    button {
+      width: 100%;
+      padding: 0.75rem;
+      background: #2563eb;
+      color: #ffffff;
+      border: none;
+      border-radius: 6px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #1d4ed8;
+    }
+    #status {
+      margin-top: 1rem;
+      font-size: 0.85rem;
+      color: #4b5563;
+      min-height: 1.2em;
+      text-align: center;
+    }
+    #codeDisplay {
+      display: none;
+      margin-top: 1rem;
+      padding: 0.9rem;
+      background: #111827;
+      color: #6b7280;
+      border-radius: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.95rem;
+      line-height: 1.8;
+      letter-spacing: 0.02em;
+    }
+    .mml-token {
+      display: inline-block;
+      padding: 0 2px;
+      border-radius: 4px;
+      transition: background-color 0.05s ease, color 0.05s ease, transform 0.05s ease;
+    }
+    .mml-token.played {
+      color: #d1d5db;
+    }
+    .mml-token.active {
+      background: #2563eb;
+      color: #ffffff;
+      font-weight: 700;
+      transform: scale(1.12);
+    }
+    .mml-meta {
+      color: #9ca3af;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Enter Access Code</h1>
+    <p>Paste the code you were given below to continue.</p>
+    <form id="codeForm">
+      <input id="codeInput" type="text" placeholder="Paste code here..." autocomplete="off" required />
+      <button type="submit">Submit</button>
+    </form>
+    <div id="status"></div>
+    <div id="codeDisplay" aria-live="polite"></div>
+  </div>
+
+  <script>
+    let audioCtx = null;
+    let rafId = null;
+
+    function playMML(mml) {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (audioCtx) {
+        audioCtx.close();
+      }
+
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+      const display = document.getElementById("codeDisplay");
+      display.innerHTML = "";
+      display.style.display = "block";
+
+      const tokenRegex = /([a-gr][#+-]?|[tol<>])(\d*)(\.*)/gi;
+      const semitones = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
+
+      let tempo = 120;
+      let octave = 4;
+      let defaultLength = 4;
+      let time = audioCtx.currentTime + 0.08;
+      let lastIndex = 0;
+
+      const schedule = [];
+      let match;
+
+      while ((match = tokenRegex.exec(mml)) !== null) {
+        // Preserve any spaces or unmatched characters as-is
+        if (match.index > lastIndex) {
+          display.appendChild(document.createTextNode(mml.slice(lastIndex, match.index)));
+        }
+        lastIndex = tokenRegex.lastIndex;
+
+        const [fullToken, rawCmd, numStr, dots] = match;
+        const cmd = rawCmd.toLowerCase();
+        const num = numStr ? parseInt(numStr, 10) : null;
+
+        const span = document.createElement("span");
+        span.className = "mml-token";
+        span.textContent = fullToken;
+        display.appendChild(span);
+
+        if (cmd === "t" && num) {
+          tempo = num;
+          span.classList.add("mml-meta");
+        } else if (cmd === "o" && num !== null) {
+          octave = num;
+          span.classList.add("mml-meta");
+        } else if (cmd === "l" && num) {
+          defaultLength = num;
+          span.classList.add("mml-meta");
+        } else if (cmd === ">") {
+          octave++;
+          span.classList.add("mml-meta");
+        } else if (cmd === "<") {
+          octave--;
+          span.classList.add("mml-meta");
+        } else {
+          const length = num || defaultLength;
+          let duration = ((60 / tempo) * 4) / length;
+          let extra = duration / 2;
+          for (let i = 0; i < dots.length; i++) {
+            duration += extra;
+            extra /= 2;
+          }
+
+          const startTime = time;
+          const endTime = time + duration;
+          schedule.push({ el: span, start: startTime, end: endTime });
+
+          if (cmd !== "r") {
+            let note = semitones[cmd[0]];
+            if (cmd[1] === "#" || cmd[1] === "+") note += 1;
+            if (cmd[1] === "-") note -= 1;
+
+            const midi = (octave + 1) * 12 + note;
+            const freq = 440 * Math.pow(2, (midi - 69) / 12);
+
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            osc.type = "triangle"; // Change to "square" for a sharper 8-bit sound
+            osc.frequency.setValueAtTime(freq, startTime);
+
+            const stopTime = startTime + duration * 0.9;
+            gain.gain.setValueAtTime(0.001, startTime);
+            gain.gain.linearRampToValueAtTime(0.25, startTime + 0.01);
+            gain.gain.setValueAtTime(0.25, Math.max(startTime + 0.01, stopTime - 0.015));
+            gain.gain.linearRampToValueAtTime(0.001, stopTime);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(startTime);
+            osc.stop(stopTime + 0.01);
+          }
+
+          time = endTime;
+        }
+      }
+
+      if (lastIndex < mml.length) {
+        display.appendChild(document.createTextNode(mml.slice(lastIndex)));
+      }
+
+      const finalEndTime = time;
+      const statusEl = document.getElementById("status");
+
+      function updateHighlight() {
+        const now = audioCtx.currentTime;
+
+        for (let i = 0; i < schedule.length; i++) {
+          const item = schedule[i];
+          if (now >= item.start && now < item.end) {
+            item.el.classList.add("active");
+            item.el.classList.remove("played");
+          } else if (now >= item.end) {
+            item.el.classList.remove("active");
+            item.el.classList.add("played");
+          } else {
+            item.el.classList.remove("active", "played");
+          }
+        }
+
+        if (now < finalEndTime + 0.05) {
+          rafId = requestAnimationFrame(updateHighlight);
+        } else {
+          statusEl.textContent = "Playback complete.";
+          rafId = null;
+        }
+      }
+
+      rafId = requestAnimationFrame(updateHighlight);
+    }
+
+    document.getElementById("codeForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const code = document.getElementById("codeInput").value.trim();
+      if (!code) return;
+
+      document.getElementById("status").textContent = "Code verified. Decoding...";
+      playMML(code);
+    });
+  </script>
+</body>
+</html>
